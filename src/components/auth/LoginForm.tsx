@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
   Mail,
@@ -12,6 +12,7 @@ import {
 
 import PasswordInput from "./PasswordInput";
 import GoogleButton from "./GoogleButton";
+import { createClient } from "@/lib/supabase/client";
 
 export default function LoginForm() {
   const [email, setEmail] = useState("");
@@ -21,38 +22,128 @@ export default function LoginForm() {
   const [isLoading, setIsLoading] = useState(false);
   const [magicLink, setMagicLink] = useState(false);
 
+  const [success, setSuccess] = useState("");
+const [countdown, setCountdown] = useState(0);
+
+useEffect(() => {
+  if (countdown <= 0) return;
+
+  const timer = setTimeout(() => {
+    setCountdown((previous) => previous - 1);
+  }, 1000);
+
+  return () => clearTimeout(timer);
+}, [countdown]);
+
   async function handleLogin(
-    event: FormEvent<HTMLFormElement>
-  ) {
-    event.preventDefault();
+  event: FormEvent<HTMLFormElement>
+) {
+  event.preventDefault();
 
-    setError("");
+  if (isLoading || (magicLink && countdown > 0)) {
+    return;
+  }
 
-    if (!email.trim()) {
-      setError("Please enter your email address.");
+  setError("");
+  setSuccess("");
+
+  if (!email.trim()) {
+    setError("Please enter your email address.");
+    return;
+  }
+
+  if (!magicLink && !password) {
+    setError("Please enter your password.");
+    return;
+  }
+
+  setIsLoading(true);
+
+  try {
+    const supabase = createClient();
+
+    // Passwordless login
+    if (magicLink) {
+      const { error } =
+        await supabase.auth.signInWithOtp({
+          email: email.trim().toLowerCase(),
+
+          options: {
+            shouldCreateUser: false,
+
+            emailRedirectTo:
+              `${window.location.origin}/auth/callback`,
+          },
+        });
+
+      if (error) {
+        if (error.status === 429) {
+          setError(
+            "Too many requests. Please wait before trying again."
+          );
+
+          setCountdown(60);
+        } else {
+          setError(
+            "Unable to send a login link. Please check your email address or create an account."
+          );
+        }
+
+        return;
+      }
+
+      setSuccess(
+        "If your account is registered, check your inbox for a secure login link."
+      );
+
+      setCountdown(60);
+
       return;
     }
 
-    if (!magicLink && !password) {
-      setError("Please enter your password.");
+    // Email and password login
+    const { data, error } =
+      await supabase.auth.signInWithPassword({
+        email: email.trim().toLowerCase(),
+        password: password,
+      });
+
+    if (error) {
+      if (error.code === "invalid_credentials") {
+        setError("Incorrect email address or password.");
+      } else if (error.code === "email_not_confirmed") {
+        setError(
+          "Please verify your email before logging in."
+        );
+      } else {
+        setError(error.message);
+      }
+
       return;
     }
 
-    setIsLoading(true);
+    if (data.session && data.user) {
+      sessionStorage.removeItem("verificationEmail");
 
-    try {
-      // Supabase integration will be added in Step 14.
-      setError("Authentication setup is in progress.");
-    } finally {
-      setIsLoading(false);
+      window.location.replace("/");
     }
+  } catch {
+    setError(
+      "Something went wrong. Please try again."
+    );
+  } finally {
+    setIsLoading(false);
   }
+}
 
-  function toggleLoginMode() {
-    setMagicLink(!magicLink);
-    setError("");
-    setPassword("");
-  }
+ function toggleLoginMode() {
+  if (isLoading) return;
+
+  setMagicLink(!magicLink);
+  setError("");
+  setSuccess("");
+  setPassword("");
+}
 
   return (
     <div className="w-full">
@@ -95,6 +186,43 @@ export default function LoginForm() {
           </div>
         </>
       )}
+
+      {/* Success message */}
+{success && (
+  <div
+    role="status"
+    className="mb-5 flex items-center
+    gap-3 rounded-xl
+    border border-emerald-500/20
+    bg-emerald-500/10 px-4 py-4
+    text-sm text-emerald-300"
+  >
+    <MailCheck
+      size={22}
+      className="shrink-0"
+    />
+
+    <div>
+      <p className="font-semibold">
+        Check your inbox
+      </p>
+
+      <p
+        className="mt-1 text-xs
+        leading-5 text-emerald-200/80"
+      >
+        {success}
+      </p>
+
+      <p
+        className="mt-2 text-xs
+        text-emerald-200/70"
+      >
+        Open the link in this same browser.
+      </p>
+    </div>
+  </div>
+)}
 
       {/* Error message */}
       {error && (
@@ -188,7 +316,7 @@ export default function LoginForm() {
         {/* Login button */}
         <button
           type="submit"
-          disabled={isLoading}
+          disabled={isLoading || (magicLink && countdown > 0)}
           className="group flex w-full
           cursor-pointer items-center
           justify-center gap-2 rounded-xl
@@ -219,8 +347,10 @@ export default function LoginForm() {
           ) : (
             <>
               {magicLink
-                ? "Send login link"
-                : "Log in"}
+  ? countdown > 0
+    ? `Resend in ${countdown}s`
+    : "Send login link"
+  : "Log in"}
 
               <ArrowRight
                 size={18}

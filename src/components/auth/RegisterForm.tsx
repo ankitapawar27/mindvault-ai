@@ -15,6 +15,7 @@ import {
 
 import PasswordInput from "./PasswordInput";
 import GoogleButton from "./GoogleButton";
+import { createClient } from "@/lib/supabase/client";
 
 export default function RegisterForm() {
   const [fullName, setFullName] = useState("");
@@ -92,41 +93,81 @@ export default function RegisterForm() {
   `;
 
   async function handleRegister(
-    event: FormEvent<HTMLFormElement>
-  ) {
-    event.preventDefault();
+  event: FormEvent<HTMLFormElement>
+) {
+  event.preventDefault();
 
-    setError("");
+  setError("");
 
-    if (!fullName.trim()) {
-      setError("Please enter your full name.");
-      return;
-    }
-
-    if (!email.trim()) {
-      setError("Please enter your email address.");
-      return;
-    }
-
-    if (strength < 5) {
-      setError("Please meet all password requirements.");
-      return;
-    }
-
-    if (password !== confirmPassword) {
-      setError("Passwords do not match.");
-      return;
-    }
-
-    setIsLoading(true);
-
-    try {
-      // Supabase registration will be added in Step 14.
-      setError("Registration setup is in progress.");
-    } finally {
-      setIsLoading(false);
-    }
+  if (!fullName.trim()) {
+    setError("Please enter your full name.");
+    return;
   }
+
+  if (!email.trim()) {
+    setError("Please enter your email address.");
+    return;
+  }
+
+  if (strength < 5) {
+    setError("Please meet all password requirements.");
+    return;
+  }
+
+  if (password !== confirmPassword) {
+    setError("Passwords do not match.");
+    return;
+  }
+
+  if (isLoading) return;
+
+  setIsLoading(true);
+
+  try {
+    const supabase = createClient();
+
+    const { data, error } = await supabase.auth.signUp({
+      email: email.trim().toLowerCase(),
+      password: password,
+
+      options: {
+        data: {
+          full_name: fullName.trim(),
+        },
+
+        emailRedirectTo:
+          `${window.location.origin}/auth/callback`,
+      },
+    });
+
+    if (error) {
+      setError(error.message);
+      return;
+    }
+
+    // If email confirmation is disabled
+    if (data.session) {
+      window.location.replace("/");
+      return;
+    }
+
+    // Store email temporarily for verification page
+    sessionStorage.setItem(
+      "verificationEmail",
+      email.trim().toLowerCase()
+    );
+
+    // Redirect to email verification
+    window.location.replace("/verify-email");
+
+  } catch {
+    setError(
+      "Something went wrong. Please try again."
+    );
+  } finally {
+    setIsLoading(false);
+  }
+}
 
   return (
     <div className="w-full">

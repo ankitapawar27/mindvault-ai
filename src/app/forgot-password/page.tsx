@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 
 import {
@@ -10,17 +10,35 @@ import {
   Mail,
   MailCheck,
   CircleAlert,
+  LoaderCircle,
+  RefreshCw,
+  Clock,
 } from "lucide-react";
 
 import AuthLayout from "@/components/auth/AuthLayout";
+import { createClient } from "@/lib/supabase/client";
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
   const [error, setError] = useState("");
-  const [showPreview, setShowPreview] = useState(false);
+  const [emailSent, setEmailSent] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [countdown, setCountdown] = useState(0);
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  // Resend countdown
+  useEffect(() => {
+    if (countdown <= 0) return;
+
+    const timer = setTimeout(() => {
+      setCountdown((previous) => previous - 1);
+    }, 1000);
+
+    return () => clearTimeout(timer);
+  }, [countdown]);
+
+  // Send password reset email
+  async function sendResetEmail() {
+    if (isLoading || countdown > 0) return;
 
     setError("");
 
@@ -29,15 +47,57 @@ export default function ForgotPasswordPage() {
       return;
     }
 
-    // Temporary UI preview.
-    // Supabase integration will be added in Step 14.
-    setShowPreview(true);
+    setIsLoading(true);
+
+    try {
+      const supabase = createClient();
+
+      const { error } =
+        await supabase.auth.resetPasswordForEmail(
+          email.trim().toLowerCase(),
+          {
+            redirectTo:
+              `${window.location.origin}/auth/callback?type=recovery`,
+          }
+        );
+
+      if (error) {
+        if (error.status === 429) {
+          setError(
+            "Too many requests. Please wait before trying again."
+          );
+
+          setCountdown(60);
+        } else {
+          setError(error.message);
+        }
+
+        return;
+      }
+
+      setEmailSent(true);
+      setCountdown(60);
+
+    } catch {
+      setError(
+        "Unable to send reset email. Please try again."
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  function handleSubmit(
+    event: FormEvent<HTMLFormElement>
+  ) {
+    event.preventDefault();
+    void sendResetEmail();
   }
 
   return (
     <AuthLayout>
       <div className="w-full">
-        {!showPreview ? (
+        {!emailSent ? (
           <>
             {/* Key icon */}
             <div
@@ -66,8 +126,8 @@ export default function ForgotPasswordPage() {
                 className="mt-3 text-sm
                 leading-6 text-slate-400"
               >
-                No worries! Enter your registered email
-                address and we'll send you a link to
+                Enter your registered email address
+                and we&apos;ll send you a link to
                 reset your password.
               </p>
             </div>
@@ -82,8 +142,12 @@ export default function ForgotPasswordPage() {
                 bg-red-500/10 px-4 py-3
                 text-sm text-red-300"
               >
-                <CircleAlert size={18} />
-                {error}
+                <CircleAlert
+                  size={18}
+                  className="shrink-0"
+                />
+
+                <span>{error}</span>
               </div>
             )}
 
@@ -114,6 +178,7 @@ export default function ForgotPasswordPage() {
                     name="email"
                     type="email"
                     value={email}
+                    disabled={isLoading}
                     onChange={(e) => {
                       setEmail(e.target.value);
                       setError("");
@@ -134,9 +199,10 @@ export default function ForgotPasswordPage() {
                 </div>
               </div>
 
-              {/* Reset link button */}
+              {/* Send reset link */}
               <button
                 type="submit"
+                disabled={isLoading || countdown > 0}
                 className="group flex w-full
                 cursor-pointer items-center
                 justify-center gap-2 rounded-xl
@@ -145,25 +211,43 @@ export default function ForgotPasswordPage() {
                 text-sm font-semibold text-white
                 shadow-lg shadow-purple-900/25
                 transition-all duration-300
-                hover:-translate-y-0.5
-                hover:shadow-xl
-                hover:shadow-purple-700/30
-                hover:brightness-110"
+                enabled:hover:-translate-y-0.5
+                enabled:hover:brightness-110
+                disabled:cursor-not-allowed
+                disabled:opacity-60"
               >
-                Send reset link
+                {isLoading ? (
+                  <>
+                    <LoaderCircle
+                      size={18}
+                      className="animate-spin"
+                    />
 
-                <ArrowRight
-                  size={18}
-                  className="transition-transform
-                  duration-300
-                  group-hover:translate-x-1"
-                />
+                    Sending reset link...
+                  </>
+                ) : countdown > 0 ? (
+                  <>
+                    <Clock size={18} />
+                    Try again in {countdown}s
+                  </>
+                ) : (
+                  <>
+                    Send reset link
+
+                    <ArrowRight
+                      size={18}
+                      className="transition-transform
+                      duration-300
+                      group-hover:translate-x-1"
+                    />
+                  </>
+                )}
               </button>
             </form>
           </>
         ) : (
           <>
-            {/* Email confirmation preview */}
+            {/* Email confirmation */}
             <div className="text-center">
               <div
                 className="mx-auto mb-6 flex h-16 w-16
@@ -189,7 +273,8 @@ export default function ForgotPasswordPage() {
                 className="mt-4 text-sm
                 leading-6 text-slate-400"
               >
-                Your password reset link will be sent to
+                If an account exists for this email,
+                a password reset link will be sent to
               </p>
 
               <p
@@ -203,44 +288,73 @@ export default function ForgotPasswordPage() {
                 className="mt-5 text-sm
                 leading-6 text-slate-400"
               >
-                Follow the instructions in the email
+                Follow the instructions in your email
                 to create a new password.
               </p>
 
-              <p
-                className="mt-4 rounded-xl
-                border border-amber-400/20
-                bg-amber-400/5 p-3
-                text-xs text-amber-300"
+              {/* Error message */}
+              {error && (
+                <div
+                  role="alert"
+                  className="mt-5 rounded-xl
+                  border border-red-500/20
+                  bg-red-500/10 p-3
+                  text-sm text-red-300"
+                >
+                  {error}
+                </div>
+              )}
+
+              {/* Resend button */}
+              <button
+                type="button"
+                onClick={sendResetEmail}
+                disabled={countdown > 0 || isLoading}
+                className="mt-6 flex w-full
+                cursor-pointer items-center
+                justify-center gap-2 rounded-xl
+                border border-purple-400/20
+                bg-purple-500/10 py-3.5
+                text-sm font-medium text-purple-300
+                transition-all duration-300
+                enabled:hover:bg-purple-500/20
+                disabled:cursor-not-allowed
+                disabled:opacity-60"
               >
-                Preview mode — No email has been sent yet.
-              </p>
+                {isLoading ? (
+                  <>
+                    <LoaderCircle
+                      size={18}
+                      className="animate-spin"
+                    />
 
-              {/* Resend email */}
-              <div className="mt-6">
-                <p className="text-sm text-slate-400">
-                  Didn't receive the email?{" "}
+                    Sending...
+                  </>
+                ) : countdown > 0 ? (
+                  <>
+                    <Clock size={18} />
 
-                  <button
-                    type="button"
-                    disabled
-                    className="font-semibold
-                    text-purple-400
-                    disabled:cursor-not-allowed"
-                  >
-                    Resend email
-                  </button>
-                </p>
-              </div>
+                    Resend in {countdown}s
+                  </>
+                ) : (
+                  <>
+                    <RefreshCw size={18} />
+
+                    Resend reset link
+                  </>
+                )}
+              </button>
 
               {/* Change email */}
               <button
                 type="button"
+                disabled={isLoading}
                 onClick={() => {
-                  setShowPreview(false);
+                  setEmailSent(false);
                   setError("");
+                  setEmail("");
                 }}
-                className="mt-4 cursor-pointer
+                className="mt-5 cursor-pointer
                 text-sm text-slate-400
                 transition-colors duration-300
                 hover:text-white"

@@ -15,6 +15,7 @@ import {
 
 import AuthLayout from "@/components/auth/AuthLayout";
 import PasswordInput from "@/components/auth/PasswordInput";
+import { createClient } from "@/lib/supabase/client";
 
 export default function ResetPasswordPage() {
   const [password, setPassword] = useState("");
@@ -23,7 +24,8 @@ export default function ResetPasswordPage() {
 
   const [error, setError] = useState("");
   const [showPreview, setShowPreview] = useState(false);
-
+const [isLoading, setIsLoading] = useState(false);
+const [logoutWarning, setLogoutWarning] = useState(false);
   const requirements = [
     {
       label: "At least 8 characters",
@@ -69,28 +71,88 @@ export default function ResetPasswordPage() {
     "bg-emerald-400",
   ];
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function handleSubmit(
+  event: FormEvent<HTMLFormElement>
+) {
+  event.preventDefault();
 
-    setError("");
+  setError("");
 
-    if (strength < 5) {
-      setError("Please meet all password requirements.");
+  if (isLoading) return;
+
+  if (strength < 5) {
+    setError("Please meet all password requirements.");
+    return;
+  }
+
+  if (password !== confirmPassword) {
+    setError("Passwords do not match.");
+    return;
+  }
+
+  setIsLoading(true);
+
+  try {
+    const supabase = createClient();
+
+    // Verify the current authenticated user
+    const {
+      data: { user },
+      error: userError,
+    } = await supabase.auth.getUser();
+
+    if (userError || !user) {
+      setError(
+        "Your session is invalid or expired. Please request a new reset link."
+      );
       return;
     }
 
-    if (password !== confirmPassword) {
-      setError("Passwords do not match.");
+    // Update the actual password
+    const { error } = await supabase.auth.updateUser({
+      password: password,
+    });
+
+    if (error) {
+      if (error.code === "same_password") {
+        setError(
+          "Your new password must be different from your previous password."
+        );
+      } else {
+        setError(error.message);
+      }
+
       return;
     }
 
-    // Temporary UI preview
-    // Supabase integration will be added in Step 14
-
-    setShowPreview(true);
+    // Clear password fields
     setPassword("");
     setConfirmPassword("");
+
+    // Display success screen
+    setShowPreview(true);
+
+    // Sign out after successful password reset
+    try {
+      const { error: signOutError } =
+        await supabase.auth.signOut({
+          scope: "local",
+        });
+
+      if (signOutError) {
+        setLogoutWarning(true);
+      }
+    } catch {
+      setLogoutWarning(true);
+    }
+  } catch {
+    setError(
+      "Unable to complete the password reset. Please try again."
+    );
+  } finally {
+    setIsLoading(false);
   }
+}
 
   return (
     <AuthLayout>
@@ -262,31 +324,48 @@ export default function ResetPasswordPage() {
                   )}
               </div>
 
-              {/* Reset button */}
-              <button
-                type="submit"
-                className="group flex w-full
-                cursor-pointer items-center
-                justify-center gap-2 rounded-xl
-                bg-linear-to-r from-purple-500
-                to-violet-700 py-3.5
-                text-sm font-semibold text-white
-                shadow-lg shadow-purple-900/25
-                transition-all duration-300
-                hover:-translate-y-0.5
-                hover:shadow-xl
-                hover:shadow-purple-700/30
-                hover:brightness-110"
-              >
-                Reset password
+             {/* Reset button */}
+<button
+  type="submit"
+  disabled={isLoading}
+  className="group flex w-full
+  cursor-pointer items-center
+  justify-center gap-2 rounded-xl
+  bg-linear-to-r from-purple-500
+  to-violet-700 py-3.5
+  text-sm font-semibold text-white
+  shadow-lg shadow-purple-900/25
+  transition-all duration-300
+  enabled:hover:-translate-y-0.5
+  enabled:hover:shadow-xl
+  enabled:hover:shadow-purple-700/30
+  enabled:hover:brightness-110
+  disabled:cursor-not-allowed
+  disabled:opacity-60"
+>
+  {isLoading ? (
+    <>
+      <span
+        className="h-5 w-5 animate-spin
+        rounded-full border-2
+        border-white/30 border-t-white"
+      />
 
-                <ArrowRight
-                  size={18}
-                  className="transition-transform
-                  duration-300
-                  group-hover:translate-x-1"
-                />
-              </button>
+      Updating password...
+    </>
+  ) : (
+    <>
+      Reset password
+
+      <ArrowRight
+        size={18}
+        className="transition-transform
+        duration-300
+        group-hover:translate-x-1"
+      />
+    </>
+  )}
+</button>
             </form>
 
             {/* Back to login */}
@@ -346,14 +425,22 @@ export default function ResetPasswordPage() {
               </p>
 
               <div
-                className="mt-5 rounded-xl
-                border border-amber-400/20
-                bg-amber-400/5 p-3
-                text-xs text-amber-300"
-              >
-                Preview mode — Your actual password
-                has not been changed yet.
-              </div>
+  role="status"
+  className="mt-5 rounded-xl
+  border border-emerald-400/20
+  bg-emerald-400/5 p-4
+  text-sm text-emerald-300"
+>
+  Your password has been updated successfully.
+  You can now log in with your new password.
+</div>
+
+{logoutWarning && (
+  <p className="mt-3 text-sm text-amber-300">
+    Your password was updated, but automatic logout
+    failed. Please log out manually.
+  </p>
+)}
 
               <Link
                 href="/login"
